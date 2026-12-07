@@ -9,7 +9,7 @@
   <meta property="og:description" content="Explore a planta em 3D em primeira pessoa ou vista superior e teste acabamentos em mármore e madeira.">
   <meta property="og:type" content="website">
   <link rel="icon" type="image/svg+xml" href="./favicon.svg">
-  <link rel="stylesheet" href="./css/style.css?v=3">
+  <link rel="stylesheet" href="./css/style.css?v=4">
   <script type="importmap">
   {
     "imports": {
@@ -41,12 +41,14 @@
   </div>
 
   <div id="hint"></div>
-  <div id="cross"></div>
+  <div id="joyZone" class="hidden" aria-label="Joystick de ajuste fino">
+    <div id="joyBase"><div id="joyStick"></div></div>
+  </div>
   <div id="overlay">
     <div class="card">
       <h1>Casa térrea · lote 5,00 × 40,00 m</h1>
       <p>Modelo construído a partir da planta baixa: paredes, portas, janelas e cômodos nas medidas indicadas.</p>
-      <p id="overlayControls"><b>WASD</b> andar · <b>mouse</b> olhar · <b>Shift</b> correr · <b>E</b> abrir/fechar porta · <b>T</b> vista de cima · <b>Esc</b> soltar o mouse (para usar o painel da mureta)</p>
+      <p id="overlayControls"><b>Clique ou toque na seta e nos círculos do chão</b> para andar · <b>arraste a tela</b> para girar 360° · use o <b>joystick transparente</b> para ajuste fino</p>
       <button id="startBtn">Entrar</button>
     </div>
   </div>
@@ -57,6 +59,6 @@
       if (l) l.textContent = "Não foi possível carregar o Three.js (cdn.jsdelivr.net). Verifique a conexão e recarregue.";
     }, 20000);
   </script>
-  <script type="module" src="./js/main.js?v=3"></script>
+  <script type="module" src="./js/main.js?v=4"></script>
 </body>
 </html>

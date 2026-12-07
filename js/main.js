@@ -1027,9 +1027,17 @@ labelG.visible = false;
 /* ---------------- câmeras e controles ---------------- */
 const cam = new THREE.PerspectiveCamera(70, innerWidth/innerHeight, .05, 400);
 cam.rotation.order = 'YXZ';
+function updateCamFov(){
+  const a = innerWidth / innerHeight;
+  cam.fov = a < 1 ? Math.min(94, 70 / Math.pow(a, 0.36)) : 70;
+  cam.aspect = a;
+  cam.updateProjectionMatrix();
+}
+updateCamFov();
 const ortho = new THREE.OrthographicCamera(-1,1,1,-1,.1,200); ortho.up.set(0,0,1);
-const player = { x:3.3, z:1.4, yaw:Math.PI, pitch:-.04, eye:1.62 };
-let topView = false, locked = false, dragLook = false, dragging = false;
+const player = { x:4.25, z:2.0, yaw:Math.PI, pitch:-.06, eye:1.62 };
+let topView = false, started = false, dragging = false;
+let joyF = 0, joyS = 0;
 const tv = { cx:2.5, cz:13.5, h:24 };
 const keys = {};
 const $ = id => document.getElementById(id);
@@ -1056,46 +1064,112 @@ function blocked(x, z, extra){
 }
 
 const isTouch = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window || navigator.maxTouchPoints > 0;
-let walkTarget = null;
+let walkQueue = [];
 
-/* ---------------- seta estilo Google Street View no chão ---------------- */
+/* ---------------- seta e pontos no chão estilo Google Street View ---------------- */
 const svArrow = new THREE.Group();
 {
   const c = document.createElement('canvas'); c.width = c.height = 256;
   const g = c.getContext('2d');
-  // círculo translúcido sutil
-  g.fillStyle = 'rgba(255,255,255,0.22)';
-  g.beginPath(); g.arc(128, 128, 108, 0, Math.PI*2); g.fill();
-  g.strokeStyle = 'rgba(255,255,255,0.65)'; g.lineWidth = 6; g.stroke();
-  // chevron branco estilo Street View apontando para cima (-Z)
-  g.shadowColor = 'rgba(0,0,0,0.45)'; g.shadowBlur = 14; g.shadowOffsetY = 4;
-  g.strokeStyle = '#ffffff'; g.lineWidth = 26; g.lineCap = 'round'; g.lineJoin = 'round';
-  g.beginPath(); g.moveTo(64, 152); g.lineTo(128, 86); g.lineTo(192, 152); g.stroke();
+  g.fillStyle = 'rgba(255,255,255,0.28)';
+  g.beginPath(); g.arc(128, 128, 112, 0, Math.PI*2); g.fill();
+  g.strokeStyle = 'rgba(255,255,255,0.85)'; g.lineWidth = 8; g.stroke();
+  g.shadowColor = 'rgba(0,0,0,0.6)'; g.shadowBlur = 16; g.shadowOffsetY = 4;
+  g.strokeStyle = '#ffffff'; g.lineWidth = 30; g.lineCap = 'round'; g.lineJoin = 'round';
+  g.beginPath(); g.moveTo(58, 156); g.lineTo(128, 82); g.lineTo(198, 156); g.stroke();
   const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = maxAniso;
-  const mat = new THREE.MeshBasicMaterial({ map:tex, transparent:true, opacity:.92, depthWrite:false, side:THREE.DoubleSide });
-  const m = new THREE.Mesh(new THREE.PlaneGeometry(.68, .68), mat);
-  m.rotation.x = -Math.PI/2; m.renderOrder = 6;
+  const mat = new THREE.MeshBasicMaterial({ map:tex, transparent:true, opacity:.96, depthWrite:false, side:THREE.DoubleSide });
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(.82, .82), mat);
+  m.rotation.x = -Math.PI/2; m.renderOrder = 8;
   svArrow.add(m);
   svArrow.visible = false;
   world.add(svArrow);
 }
+
+const SV_NODES = [
+  { x:4.25, z:2.00, n:[1] },          // 0 garagem
+  { x:4.30, z:4.70, n:[0,2] },        // 1 entrada área coberta
+  { x:4.32, z:8.00, n:[1,3] },        // 2 área coberta
+  { x:4.32, z:12.00, n:[2,4] },       // 3 corredor
+  { x:4.32, z:15.75, n:[3,5,8] },     // 4 porta da sala (fora)
+  { x:4.32, z:18.80, n:[4,6] },       // 5 corredor meio
+  { x:4.32, z:21.70, n:[5,7,12] },    // 6 porta da cozinha (fora)
+  { x:4.32, z:24.00, n:[6,20] },      // 7 entrada quintal
+  { x:3.00, z:16.20, n:[4,9] },       // 8 sala (entrada)
+  { x:1.05, z:16.40, n:[8,10,14] },   // 9 sala (acesso circulação)
+  { x:0.75, z:18.40, n:[9,11] },      // 10 sala → cozinha
+  { x:0.65, z:19.65, n:[10,13] },     // 11 cozinha (passagem)
+  { x:3.15, z:21.70, n:[6,13] },      // 12 cozinha (mureta/porta)
+  { x:1.25, z:21.70, n:[11,12] },     // 13 cozinha (centro)
+  { x:0.58, z:14.55, n:[9,15,17] },   // 14 circulação (BWC)
+  { x:0.58, z:12.65, n:[14,16,18] },  // 15 circulação (dorm 2)
+  { x:0.58, z:9.60, n:[15,19] },      // 16 circulação (dorm 1)
+  { x:1.75, z:14.55, n:[14] },        // 17 BWC
+  { x:1.65, z:12.00, n:[15] },        // 18 dorm 2
+  { x:1.15, z:8.45, n:[16] },         // 19 dorm 1
+  { x:2.60, z:24.50, n:[7] },         // 20 quintal
+];
+const svNodeGroup = new THREE.Group();
+const svNodeMeshes = [];
+{
+  const c = document.createElement('canvas'); c.width = c.height = 128;
+  const g = c.getContext('2d');
+  g.fillStyle = 'rgba(255,255,255,0.28)';
+  g.beginPath(); g.arc(64, 64, 52, 0, Math.PI*2); g.fill();
+  g.strokeStyle = 'rgba(255,255,255,0.9)'; g.lineWidth = 10; g.stroke();
+  const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace;
+  const mat = new THREE.MeshBasicMaterial({ map:tex, transparent:true, opacity:.78, depthWrite:false, side:THREE.DoubleSide });
+  const geo = new THREE.PlaneGeometry(.46, .46);
+  SV_NODES.forEach((nd, i) => {
+    const m = new THREE.Mesh(geo, mat);
+    m.rotation.x = -Math.PI/2;
+    m.position.set(nd.x, floorAt(nd.x, nd.z) + .022, nd.z);
+    m.renderOrder = 6; m.userData.nodeIdx = i;
+    svNodeGroup.add(m); svNodeMeshes.push(m);
+  });
+  svNodeGroup.visible = false;
+  world.add(svNodeGroup);
+}
+
 const tapRing = (() => {
   const c = document.createElement('canvas'); c.width = c.height = 128;
   const g = c.getContext('2d');
   g.strokeStyle = '#ffffff'; g.lineWidth = 10; g.shadowColor = 'rgba(0,0,0,0.4)'; g.shadowBlur = 8;
   g.beginPath(); g.arc(64, 64, 46, 0, Math.PI*2); g.stroke();
-  g.fillStyle = 'rgba(224,164,88,0.35)'; g.fill();
+  g.fillStyle = 'rgba(224,164,88,0.4)'; g.fill();
   const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace;
-  const m = new THREE.Mesh(new THREE.PlaneGeometry(.52, .52), new THREE.MeshBasicMaterial({ map:tex, transparent:true, opacity:0, depthWrite:false, side:THREE.DoubleSide }));
-  m.rotation.x = -Math.PI/2; m.renderOrder = 7; m.visible = false;
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(.58, .58), new THREE.MeshBasicMaterial({ map:tex, transparent:true, opacity:0, depthWrite:false, side:THREE.DoubleSide }));
+  m.rotation.x = -Math.PI/2; m.renderOrder = 9; m.visible = false;
   world.add(m);
   return m;
 })();
 
+function nearestNodeIdx(x, z){
+  let best = 0, bd = 1e9;
+  for (let i = 0; i < SV_NODES.length; i++){
+    const d = Math.hypot(SV_NODES[i].x - x, SV_NODES[i].z - z);
+    if (d < bd){ bd = d; best = i; }
+  }
+  return best;
+}
+function nodePath(fromIdx, toIdx){
+  if (fromIdx === toIdx) return [SV_NODES[toIdx]];
+  const q = [[fromIdx]], vis = new Set([fromIdx]);
+  while (q.length){
+    const path = q.shift(), cur = path[path.length - 1];
+    for (const nxt of SV_NODES[cur].n){
+      if (vis.has(nxt)) continue;
+      const np = [...path, nxt];
+      if (nxt === toIdx) return np.map(i => ({ x:SV_NODES[i].x, z:SV_NODES[i].z }));
+      vis.add(nxt); q.push(np);
+    }
+  }
+  return [{ x:SV_NODES[toIdx].x, z:SV_NODES[toIdx].z }];
+}
 function findStepAhead(maxDist, extra){
   const fx = -Math.sin(player.yaw), fz = -Math.cos(player.yaw);
   let best = null;
-  for (let d = .45; d <= maxDist; d += .15){
+  for (let d = .5; d <= maxDist; d += .15){
     const nx = player.x + fx*d, nz = player.z + fz*d;
     if (blocked(nx, nz, extra)) break;
     best = { x:nx, z:nz, d };
@@ -1120,12 +1194,27 @@ function walkToClient(clientX, clientY){
   const rc = new THREE.Raycaster(), ndc = new THREE.Vector2(clientX/innerWidth*2-1, -(clientY/innerHeight)*2+1);
   rc.setFromCamera(ndc, cam);
   const extra = doorBoxes();
-  // 1) Se tocou na seta do chão, avança na direção do olhar
+  // 1) Se tocou na seta principal do chão, avança na direção do olhar
   if (svArrow.visible && rc.intersectObject(svArrow, true).length){
-    const step = findStepAhead(2.2, extra);
-    if (step){ walkTarget = { x:step.x, z:step.z }; showTapRing(step.x, step.z); return; }
+    const step = findStepAhead(2.8, extra);
+    if (step){ walkQueue = [{ x:step.x, z:step.z }]; showTapRing(step.x, step.z); return; }
   }
-  // 2) Se tocou no chão em qualquer ponto visível, desliza até lá
+  // 2) Se tocou em algum ponto/bolinha do chão, segue o caminho pelos cômodos até lá
+  const visNodes = svNodeMeshes.filter(m => m.visible);
+  const nodeHits = rc.intersectObjects(visNodes, false);
+  if (nodeHits.length){
+    const idx = nodeHits[0].object.userData.nodeIdx;
+    const nd = SV_NODES[idx];
+    const direct = findReachablePoint(nd.x, nd.z, extra);
+    if (direct && Math.hypot(direct.x - nd.x, direct.z - nd.z) < .35){
+      walkQueue = [{ x:nd.x, z:nd.z }];
+    } else {
+      walkQueue = nodePath(nearestNodeIdx(player.x, player.z), idx);
+    }
+    showTapRing(nd.x, nd.z);
+    return;
+  }
+  // 3) Se tocou no chão em qualquer ponto visível, desliza até lá
   const fy = floorAt(player.x, player.z);
   const p = new THREE.Vector3();
   if (rc.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0,1,0), -fy), p)){
@@ -1134,83 +1223,105 @@ function walkToClient(clientX, clientY){
     const dx = tx - player.x, dz = tz - player.z, dist = Math.hypot(dx, dz);
     if (dist > .3 && dist < 18 && (dx*fx + dz*fz) > 0){
       const reach = findReachablePoint(tx, tz, extra);
-      if (reach){ walkTarget = reach; showTapRing(reach.x, reach.z); return; }
+      if (reach){ walkQueue = [reach]; showTapRing(reach.x, reach.z); return; }
     }
   }
-  // 3) Fallback: se tocou na metade inferior da tela e há caminho à frente, dá um passo à frente
+  // 4) Fallback: se tocou na metade inferior da tela e há caminho à frente, avança
   if (clientY > innerHeight * .45){
-    const step = findStepAhead(1.8, extra);
-    if (step){ walkTarget = { x:step.x, z:step.z }; showTapRing(step.x, step.z); }
+    const step = findStepAhead(2.4, extra);
+    if (step){ walkQueue = [{ x:step.x, z:step.z }]; showTapRing(step.x, step.z); }
   }
 }
 let tapRingT = 0;
 function showTapRing(x, z){
-  tapRing.position.set(x, floorAt(x, z) + .022, z);
+  tapRing.position.set(x, floorAt(x, z) + .026, z);
   tapRing.scale.setScalar(.7);
   tapRing.material.opacity = .95;
   tapRing.visible = true;
   tapRingT = 1;
 }
 
-if (isTouch){
-  $('overlayControls').innerHTML = '<b>Toque na seta ou no chão</b> para andar · <b>arraste a tela</b> para olhar · <b>toque no aviso</b> para abrir portas · <b>Vista de cima</b> planta com zoom';
+function updateJoyUI(){
+  const showJoy = started && !topView;
+  $('joyZone').classList.toggle('hidden', !showJoy);
+  if (!showJoy){ joyF = 0; joyS = 0; $('joyStick').style.transform = ''; $('joyZone').classList.remove('active'); }
 }
 if (isTouch || innerWidth < 768) $('finish').classList.add('collapsed');
 
 function setView(isTop){
   topView = isTop;
-  walkTarget = null;
+  walkQueue = [];
   roofG.visible = ceilG.visible = coverG.visible = !isTop;
   labelG.visible = markerG.visible = isTop;
   $('viewBtn').textContent = isTop ? 'Primeira pessoa' : 'Vista de cima';
-  $('cross').classList.toggle('hidden', isTop || isTouch);
   if (isTop){
-    if (document.pointerLockElement) document.exitPointerLock();
     $('overlay').classList.add('hidden');
     tv.cx = 2.5; tv.cz = Math.min(Math.max(player.z, 11), 16); updateOrtho();
-  } else if (!dragLook) $('overlay').classList.remove('hidden');
+  } else if (!started) $('overlay').classList.remove('hidden');
   renderHelp();
+  updateJoyUI();
 }
 function renderHelp(){
-  if (isTouch){
-    $('help').innerHTML = topView
-      ? '<b>1 dedo</b> mover · <b>pinça</b> zoom · <b>2 toques</b> ir até o ponto'
-      : '<b>toque na seta ou no chão</b> andar · <b>arraste</b> olhar';
-    return;
-  }
   $('help').innerHTML = topView
-    ? '<b>arrastar</b> mover a planta · <b>roda</b> zoom · <b>WASD</b> mover · <b>duplo clique</b> ir até o ponto · <b>T</b> primeira pessoa'
-    : `<b>W</b><b>A</b><b>S</b><b>D</b> andar · <b>${dragLook ? 'arrastar' : 'mouse'}</b> olhar · <b>Shift</b> correr · <b>E</b> portas · <b>T</b> vista de cima`;
+    ? '<b>arrastar</b> mover planta · <b>zoom</b> pinça/roda · <b>2 toques/cliques</b> ir até o ponto'
+    : '<b>seta/círculos no chão</b> andar · <b>arrastar</b> girar 360° · <b>joystick</b> ajuste fino';
+}
+function enterTour(){
+  started = true;
+  $('overlay').classList.add('hidden');
+  renderHelp();
+  updateJoyUI();
 }
 $('viewBtn').addEventListener('click', e => { e.stopPropagation(); setView(!topView); });
-$('startBtn').addEventListener('click', e => { e.stopPropagation(); requestLock(); });
-$('overlay').addEventListener('click', () => requestLock());
-function requestLock(){
-  if (isTouch || !renderer.domElement.requestPointerLock){ enableDragLook(); return; }
-  try {
-    const p = renderer.domElement.requestPointerLock();
-    if (p && p.catch) p.catch(() => enableDragLook());
-  } catch (err) { enableDragLook(); }
+$('startBtn').addEventListener('click', e => { e.stopPropagation(); enterTour(); });
+$('overlay').addEventListener('click', () => enterTour());
+
+/* ---------------- joystick transparente (celular e desktop) ---------------- */
+{
+  const joyZone = $('joyZone'), joyStick = $('joyStick'), maxR = 28;
+  let joyPtrId = null, joyCx = 0, joyCy = 0;
+  function updateJoy(x, y){
+    let dx = x - joyCx, dy = y - joyCy;
+    const d = Math.hypot(dx, dy);
+    if (d > maxR){ dx = dx/d*maxR; dy = dy/d*maxR; }
+    joyStick.style.transform = `translate(${dx}px, ${dy}px)`;
+    joyS = dx / maxR;
+    joyF = -dy / maxR;
+  }
+  function resetJoy(){
+    joyPtrId = null; joyF = 0; joyS = 0;
+    joyStick.style.transform = '';
+    joyZone.classList.remove('active');
+  }
+  joyZone.addEventListener('pointerdown', e => {
+    e.preventDefault(); e.stopPropagation();
+    if (joyPtrId !== null) return;
+    joyPtrId = e.pointerId;
+    try { joyZone.setPointerCapture(e.pointerId); } catch {}
+    const rect = joyZone.getBoundingClientRect();
+    joyCx = rect.left + rect.width/2; joyCy = rect.top + rect.height/2;
+    joyZone.classList.add('active');
+    updateJoy(e.clientX, e.clientY);
+  });
+  joyZone.addEventListener('pointermove', e => {
+    if (e.pointerId !== joyPtrId) return;
+    e.preventDefault(); e.stopPropagation();
+    updateJoy(e.clientX, e.clientY);
+  });
+  const endJoy = e => { if (e.pointerId === joyPtrId) resetJoy(); };
+  joyZone.addEventListener('pointerup', endJoy);
+  joyZone.addEventListener('pointercancel', endJoy);
+  joyZone.addEventListener('touchstart', e => e.stopPropagation(), { passive:true });
+  joyZone.addEventListener('mousedown', e => e.stopPropagation());
 }
-function enableDragLook(){
-  dragLook = true;
-  $('overlay').classList.add('hidden');
-  $('cross').classList.toggle('hidden', topView || isTouch);
-  renderHelp();
-}
-document.addEventListener('pointerlockerror', enableDragLook);
-document.addEventListener('pointerlockchange', () => {
-  locked = document.pointerLockElement === renderer.domElement;
-  if (locked) $('overlay').classList.add('hidden');
-  else if (!topView && !dragLook) $('overlay').classList.remove('hidden');
-});
+
 let downX = 0, downY = 0, downTime = 0;
 renderer.domElement.addEventListener('mousedown', e => {
+  if (!started && !topView) return;
   dragging = true; downX = e.clientX; downY = e.clientY; downTime = performance.now();
-  if (!topView && !locked && !dragLook) requestLock();
 });
 addEventListener('mouseup', e => {
-  if (dragging && !topView && dragLook && !isTouch){
+  if (dragging && !topView && started){
     if (performance.now() - downTime < 300 && Math.hypot(e.clientX - downX, e.clientY - downY) < 6){
       walkToClient(e.clientX, e.clientY);
     }
@@ -1218,13 +1329,14 @@ addEventListener('mouseup', e => {
   dragging = false;
 });
 addEventListener('mousemove', e => {
+  if (!dragging) return;
   if (topView){
-    if (dragging){ const s = tv.h/innerHeight; tv.cx -= e.movementX*s; tv.cz += e.movementY*s; updateOrtho(); }
+    const s = tv.h/innerHeight; tv.cx -= e.movementX*s; tv.cz += e.movementY*s; updateOrtho();
     return;
   }
-  if (locked || (dragLook && dragging)){
-    const k = locked ? .0022 : .004;
-    player.yaw += e.movementX*k; player.pitch = Math.max(-1.45, Math.min(1.45, player.pitch - e.movementY*k));
+  if (started){
+    player.yaw -= e.movementX*.004;
+    player.pitch = Math.max(-1.35, Math.min(1.35, player.pitch + e.movementY*.004));
   }
 });
 renderer.domElement.addEventListener('wheel', e => {
@@ -1235,7 +1347,7 @@ function teleportAtClient(clientX, clientY){
   const rc = new THREE.Raycaster(), ndc = new THREE.Vector2(clientX/innerWidth*2-1, -(clientY/innerHeight)*2+1);
   rc.setFromCamera(ndc, ortho);
   const p = new THREE.Vector3(); rc.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0,1,0), 0), p);
-  if (p && !blocked(-p.x, p.z, doorBoxes())){ player.x = -p.x; player.z = p.z; setView(false); }
+  if (p && !blocked(-p.x, p.z, doorBoxes())){ player.x = -p.x; player.z = p.z; started = true; setView(false); }
 }
 renderer.domElement.addEventListener('dblclick', e => {
   if (!topView) return;
@@ -1280,9 +1392,9 @@ renderer.domElement.addEventListener('dblclick', e => {
         const s = tv.h / innerHeight;
         tv.cx -= dx * s; tv.cz += dy * s; updateOrtho();
       } else {
-        const k = .005;
-        player.yaw += dx * k;
-        player.pitch = Math.max(-1.45, Math.min(1.45, player.pitch - dy * k));
+        const k = .0055;
+        player.yaw -= dx * k;
+        player.pitch = Math.max(-1.35, Math.min(1.35, player.pitch + dy * k));
       }
     }
   }, { passive:false });
@@ -1322,9 +1434,9 @@ addEventListener('keydown', e => {
   if (e.code === 'KeyE' && !topView){ const d = nearestDoor(); if (d) d.isOpen = !d.isOpen; }
 });
 addEventListener('keyup', e => keys[e.code] = false);
-addEventListener('blur', () => { for (const k in keys) keys[k] = false; walkTarget = null; });
+addEventListener('blur', () => { for (const k in keys) keys[k] = false; joyF = 0; joyS = 0; walkQueue = []; });
 addEventListener('resize', () => {
-  renderer.setSize(innerWidth, innerHeight); cam.aspect = innerWidth/innerHeight; cam.updateProjectionMatrix(); updateOrtho();
+  renderer.setSize(innerWidth, innerHeight); updateCamFov(); updateOrtho();
 });
 
 function nearestDoor(){
@@ -1350,33 +1462,42 @@ function tick(){
     const step = 2.6*dt; d.cur += Math.abs(diff) < step ? diff : Math.sign(diff)*step; d.g.rotation.y = d.cur;
   }
   const extra = doorBoxes();
-  // movimento (teclado ou clique/toque estilo Street View)
-  const f = (keys.KeyW||keys.ArrowUp?1:0) - (keys.KeyS||keys.ArrowDown?1:0);
-  const s = (keys.KeyD||keys.ArrowRight?1:0) - (keys.KeyA||keys.ArrowLeft?1:0);
+  // movimento (setas do teclado, joystick transparente ou clique/toque estilo Street View)
+  const kf = (keys.ArrowUp?1:0) - (keys.ArrowDown?1:0);
+  const ks = (keys.ArrowRight?1:0) - (keys.ArrowLeft?1:0);
+  const f = kf || joyF, s = ks || joyS;
+  const manualMove = Math.hypot(f, s) > .08;
   let moving = false;
   if (topView){
-    if (f || s){ const sp = tv.h*.6*dt; tv.cz += f*sp; tv.cx += s*sp; updateOrtho(); }
-  } else if (f || s){
-    walkTarget = null; moving = true;
-    const sp = (keys.ShiftLeft||keys.ShiftRight ? 3.0 : 1.45)*dt;
+    if (manualMove){ const sp = tv.h*.6*dt; tv.cz += f*sp; tv.cx += s*sp; updateOrtho(); }
+  } else if (manualMove){
+    walkQueue = []; moving = true;
+    const mag = Math.min(1, Math.hypot(f, s));
+    const sp = 1.75 * mag * dt;
     const fx = -Math.sin(player.yaw), fz = -Math.cos(player.yaw), rx = -Math.cos(player.yaw), rz = Math.sin(player.yaw);
     let mx = (fx*f + rx*s), mz = (fz*f + rz*s); const n = Math.hypot(mx,mz); mx = mx/n*sp; mz = mz/n*sp;
     const stuck = blocked(player.x, player.z, extra);
     if (stuck || !blocked(player.x+mx, player.z, extra)) player.x += mx;
     if (stuck || !blocked(player.x, player.z+mz, extra)) player.z += mz;
-  } else if (walkTarget){
-    const dx = walkTarget.x - player.x, dz = walkTarget.z - player.z, dist = Math.hypot(dx, dz);
-    if (dist < .08){
-      walkTarget = null;
+  } else if (walkQueue.length){
+    for (const d of doors){
+      if (d.isOpen) continue;
+      const mx = d.hx + Math.cos(d.closedA)*d.w/2, mz = d.hz - Math.sin(d.closedA)*d.w/2;
+      if (Math.hypot(mx - player.x, mz - player.z) < 1.2) d.isOpen = true;
+    }
+    const tgt = walkQueue[0];
+    const dx = tgt.x - player.x, dz = tgt.z - player.z, dist = Math.hypot(dx, dz);
+    if (dist < .12){
+      walkQueue.shift();
     } else {
       moving = true;
-      const sp = Math.min(dist, Math.max(1.2, Math.min(2.8, dist * 3.5)) * dt);
+      const sp = Math.min(dist, Math.max(1.6, Math.min(3.2, dist * 3.5)) * dt);
       const mx = dx / dist * sp, mz = dz / dist * sp;
       const ox = player.x, oz = player.z;
       const stuck = blocked(player.x, player.z, extra);
       if (stuck || !blocked(player.x + mx, player.z, extra)) player.x += mx;
       if (stuck || !blocked(player.x, player.z + mz, extra)) player.z += mz;
-      if (Math.hypot(player.x - ox, player.z - oz) < 1e-4) walkTarget = null;
+      if (Math.hypot(player.x - ox, player.z - oz) < 1e-4) walkQueue = [];
     }
   }
   const targetEye = floorAt(player.x, player.z) + 1.62;
@@ -1385,13 +1506,18 @@ function tick(){
   cam.position.set(-player.x, player.eye + bob, player.z);
   cam.rotation.set(player.pitch, -player.yaw, 0);
   markerG.position.set(player.x, 3.3, player.z); markerG.rotation.y = player.yaw;
-  // seta estilo Street View no chão à frente
-  const showArrow = !topView && (isTouch || dragLook) && $('overlay').classList.contains('hidden');
-  if (showArrow){
-    const ahead = findStepAhead(1.65, extra);
-    if (ahead && ahead.d >= .55){
+  // seta e marcadores estilo Street View no chão (mesma experiência no celular e desktop)
+  const showSV = !topView && started;
+  svNodeGroup.visible = showSV;
+  if (showSV){
+    for (let i = 0; i < SV_NODES.length; i++){
+      const d = Math.hypot(SV_NODES[i].x - player.x, SV_NODES[i].z - player.z);
+      svNodeMeshes[i].visible = d > 1.3 && d < 14;
+    }
+    const ahead = findStepAhead(2.45, extra);
+    if (ahead && ahead.d >= .8){
       svArrow.visible = true;
-      svArrow.position.set(ahead.x, floorAt(ahead.x, ahead.z) + .025, ahead.z);
+      svArrow.position.set(ahead.x, floorAt(ahead.x, ahead.z) + .03, ahead.z);
       svArrow.rotation.y = player.yaw;
       const pulse = 1 + Math.sin(performance.now() * .0045) * .06;
       svArrow.scale.setScalar(pulse);
@@ -1407,11 +1533,11 @@ function tick(){
   const r = roomAt(player.x, player.z);
   const key = r ? r.id : 'fora';
   if (key !== lastRoom){ lastRoom = key; $('roomName').textContent = r ? r.name : (player.z < 0 ? 'Calçada' : 'Lote'); $('roomDim').textContent = r ? r.dim : ''; }
-  const nd = (!topView) ? nearestDoor() : null;
+  const nd = (!topView && started) ? nearestDoor() : null;
   const hint = $('hint');
   if (nd){
     hint.style.display = 'block';
-    hint.textContent = isTouch ? `Toque para ${nd.isOpen ? 'fechar' : 'abrir'} ${nd.name}` : `E — ${nd.isOpen ? 'fechar' : 'abrir'} ${nd.name}`;
+    hint.textContent = `${nd.isOpen ? 'Fechar' : 'Abrir'} ${nd.name}`;
   } else hint.style.display = 'none';
   renderViews();
   requestAnimationFrame(tick);
@@ -1434,12 +1560,12 @@ function buildFinishPanel(){
 }
 for (const b of document.querySelectorAll('#finish .tabs button')) b.addEventListener('click', e => { e.stopPropagation(); setFinish(lastOf[b.dataset.g]); });
 $('goMureta').addEventListener('click', e => { e.stopPropagation();
-  walkTarget = null;
-  Object.assign(player, { x:3.15, z:21.85, yaw:.33, pitch:-.30 }); if (topView) setView(false); });
+  walkQueue = []; started = true; $('overlay').classList.add('hidden');
+  Object.assign(player, { x:3.15, z:21.85, yaw:.33, pitch:-.30 }); if (topView) setView(false); else updateJoyUI(); });
 $('finToggle').addEventListener('click', e => { e.stopPropagation(); $('finish').classList.toggle('collapsed'); });
 $('finish').addEventListener('mousedown', e => e.stopPropagation());
 $('finish').addEventListener('touchstart', e => e.stopPropagation());
 buildFinishPanel();
-updateOrtho(); renderHelp();
+updateOrtho(); renderHelp(); updateJoyUI();
 $('loading').remove();
 tick();
