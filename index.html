@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Casa térrea 3D · lote 5,00 × 40,00 m</title>
+  <meta name="description" content="Tour interativo em 3D de uma casa térrea em lote 5,00 × 40,00 m construído em Three.js, com navegação em primeira pessoa, vista de cima e comparação de acabamentos da mureta.">
+  <meta property="og:title" content="Casa térrea 3D · lote 5,00 × 40,00 m">
+  <meta property="og:description" content="Explore a planta em 3D em primeira pessoa ou vista superior e teste acabamentos em mármore e madeira.">
+  <meta property="og:type" content="website">
+  <link rel="icon" type="image/svg+xml" href="./favicon.svg">
+  <link rel="stylesheet" href="./css/style.css">
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+    }
+  }
+  </script>
+</head>
+<body>
+  <div id="loading">Construindo a casa…</div>
+  <div id="hud">
+    <div class="t">Você está em</div>
+    <div class="r" id="roomName">—</div>
+    <div class="d" id="roomDim"></div>
+  </div>
+  <div id="help"></div>
+  <button id="viewBtn">Vista de cima</button>
+  <div id="finish">
+    <div class="ph" id="finToggle"><span>Mureta · acabamento</span><span>▾</span></div>
+    <div id="finBody">
+      <div class="tabs">
+        <button data-g="Mármore">Mármore</button>
+        <button data-g="Madeira">Madeira</button>
+      </div>
+      <div id="finList"></div>
+      <div class="btns"><button id="goMureta">Ver a mureta</button></div>
+    </div>
+  </div>
+
+  <div id="hint"></div>
+  <div id="cross"></div>
+  <div id="overlay">
+    <div class="card">
+      <h1>Casa térrea · lote 5,00 × 40,00 m</h1>
+      <p>Modelo construído a partir da planta baixa: paredes, portas, janelas e cômodos nas medidas indicadas.</p>
+      <p><b>WASD</b> andar · <b>mouse</b> olhar · <b>Shift</b> correr · <b>E</b> abrir/fechar porta · <b>T</b> vista de cima · <b>Esc</b> soltar o mouse (para usar o painel da mureta)</p>
+      <button id="startBtn">Entrar</button>
+    </div>
+  </div>
+
+  <script>
+    setTimeout(() => {
+      const l = document.getElementById("loading");
+      if (l) l.textContent = "Não foi possível carregar o Three.js (cdn.jsdelivr.net). Verifique a conexão e recarregue.";
+    }, 20000);
+  </script>
+  <script type="module" src="./js/main.js"></script>
+</body>
+</html>
