@@ -1055,6 +1055,19 @@ function blocked(x, z, extra){
   return false;
 }
 
+const isTouch = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window || navigator.maxTouchPoints > 0;
+let joyF = 0, joyS = 0;
+
+function updateTouchUI(){
+  const showJoy = isTouch && !topView && $('overlay').classList.contains('hidden');
+  $('joyZone').classList.toggle('hidden', !showJoy);
+  if (!showJoy){ joyF = 0; joyS = 0; $('joyStick').style.transform = ''; }
+}
+if (isTouch){
+  $('overlayControls').innerHTML = '<b>Joystick</b> andar · <b>arrastar a tela</b> olhar · <b>toque no aviso</b> abrir/fechar porta · <b>Vista de cima</b> planta com zoom de pinça';
+}
+if (isTouch || innerWidth < 768) $('finish').classList.add('collapsed');
+
 function setView(isTop){
   topView = isTop;
   roofG.visible = ceilG.visible = coverG.visible = !isTop;
@@ -1067,8 +1080,15 @@ function setView(isTop){
     tv.cx = 2.5; tv.cz = Math.min(Math.max(player.z, 11), 16); updateOrtho();
   } else if (!dragLook) $('overlay').classList.remove('hidden');
   renderHelp();
+  updateTouchUI();
 }
 function renderHelp(){
+  if (isTouch){
+    $('help').innerHTML = topView
+      ? '<b>1 dedo</b> mover · <b>pinça</b> zoom · <b>2 toques</b> ir até o ponto'
+      : '<b>joystick</b> andar · <b>arrastar</b> olhar';
+    return;
+  }
   $('help').innerHTML = topView
     ? '<b>arrastar</b> mover a planta · <b>roda</b> zoom · <b>WASD</b> mover · <b>duplo clique</b> ir até o ponto · <b>T</b> primeira pessoa'
     : `<b>W</b><b>A</b><b>S</b><b>D</b> andar · <b>${dragLook ? 'arrastar' : 'mouse'}</b> olhar · <b>Shift</b> correr · <b>E</b> portas · <b>T</b> vista de cima`;
@@ -1077,17 +1097,19 @@ $('viewBtn').addEventListener('click', e => { e.stopPropagation(); setView(!topV
 $('startBtn').addEventListener('click', e => { e.stopPropagation(); requestLock(); });
 $('overlay').addEventListener('click', () => requestLock());
 function requestLock(){
+  if (isTouch || !renderer.domElement.requestPointerLock){ enableDragLook(); return; }
   try {
     const p = renderer.domElement.requestPointerLock();
     if (p && p.catch) p.catch(() => enableDragLook());
   } catch (err) { enableDragLook(); }
 }
-function enableDragLook(){ dragLook = true; $('overlay').classList.add('hidden'); renderHelp(); }
+function enableDragLook(){ dragLook = true; $('overlay').classList.add('hidden'); renderHelp(); updateTouchUI(); }
 document.addEventListener('pointerlockerror', enableDragLook);
 document.addEventListener('pointerlockchange', () => {
   locked = document.pointerLockElement === renderer.domElement;
   if (locked) $('overlay').classList.add('hidden');
   else if (!topView && !dragLook) $('overlay').classList.remove('hidden');
+  updateTouchUI();
 });
 renderer.domElement.addEventListener('mousedown', e => {
   dragging = true;
@@ -1108,20 +1130,118 @@ renderer.domElement.addEventListener('wheel', e => {
   if (!topView) return; e.preventDefault();
   tv.h = Math.max(3, Math.min(60, tv.h * Math.pow(1.0015, e.deltaY))); updateOrtho();
 }, { passive:false });
-renderer.domElement.addEventListener('dblclick', e => {
-  if (!topView) return;
-  const rc = new THREE.Raycaster(), ndc = new THREE.Vector2(e.clientX/innerWidth*2-1, -(e.clientY/innerHeight)*2+1);
+function teleportAtClient(clientX, clientY){
+  const rc = new THREE.Raycaster(), ndc = new THREE.Vector2(clientX/innerWidth*2-1, -(clientY/innerHeight)*2+1);
   rc.setFromCamera(ndc, ortho);
   const p = new THREE.Vector3(); rc.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0,1,0), 0), p);
   if (p && !blocked(-p.x, p.z, doorBoxes())){ player.x = -p.x; player.z = p.z; setView(false); }
+}
+renderer.domElement.addEventListener('dblclick', e => {
+  if (!topView) return;
+  teleportAtClient(e.clientX, e.clientY);
 });
+
+/* ---------------- controles por toque (celular/tablet) ---------------- */
+{
+  const joyZone = $('joyZone'), joyStick = $('joyStick'), maxR = 38;
+  let joyId = null, joyCx = 0, joyCy = 0;
+  function updateJoy(t){
+    let dx = t.clientX - joyCx, dy = t.clientY - joyCy;
+    const d = Math.hypot(dx, dy);
+    if (d > maxR){ dx = dx/d*maxR; dy = dy/d*maxR; }
+    joyStick.style.transform = `translate(${dx}px, ${dy}px)`;
+    joyS = dx / maxR;
+    joyF = -dy / maxR;
+  }
+  function resetJoy(){ joyId = null; joyF = 0; joyS = 0; joyStick.style.transform = ''; }
+  joyZone.addEventListener('touchstart', e => {
+    e.preventDefault(); e.stopPropagation();
+    if (joyId !== null) return;
+    const t = e.changedTouches[0];
+    const rect = joyZone.getBoundingClientRect();
+    joyId = t.identifier; joyCx = rect.left + rect.width/2; joyCy = rect.top + rect.height/2;
+    updateJoy(t);
+  }, { passive:false });
+  joyZone.addEventListener('touchmove', e => {
+    if (joyId === null) return;
+    e.preventDefault(); e.stopPropagation();
+    for (const t of e.changedTouches) if (t.identifier === joyId) updateJoy(t);
+  }, { passive:false });
+  const endJoy = e => { for (const t of e.changedTouches) if (t.identifier === joyId) resetJoy(); };
+  joyZone.addEventListener('touchend', endJoy);
+  joyZone.addEventListener('touchcancel', endJoy);
+
+  let lookId = null, lastX = 0, lastY = 0, pinchDist = 0, lastTapTime = 0, lastTapX = 0, lastTapY = 0, touchMoved = false;
+  const dist2 = (a, b) => Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
+  renderer.domElement.addEventListener('touchstart', e => {
+    if (!$('overlay').classList.contains('hidden')) return;
+    e.preventDefault();
+    if (topView && e.touches.length === 2){
+      lookId = null;
+      pinchDist = dist2(e.touches[0], e.touches[1]);
+      return;
+    }
+    if (lookId === null && e.changedTouches.length){
+      const t = e.changedTouches[0];
+      lookId = t.identifier; lastX = t.clientX; lastY = t.clientY; touchMoved = false;
+    }
+  }, { passive:false });
+  renderer.domElement.addEventListener('touchmove', e => {
+    if (!$('overlay').classList.contains('hidden')) return;
+    e.preventDefault();
+    if (topView && e.touches.length === 2){
+      const d = dist2(e.touches[0], e.touches[1]);
+      if (pinchDist > 0){ tv.h = Math.max(3, Math.min(60, tv.h * (pinchDist / d))); updateOrtho(); }
+      pinchDist = d; touchMoved = true;
+      return;
+    }
+    for (const t of e.changedTouches){
+      if (t.identifier !== lookId) continue;
+      const dx = t.clientX - lastX, dy = t.clientY - lastY;
+      if (Math.hypot(dx, dy) > 4) touchMoved = true;
+      lastX = t.clientX; lastY = t.clientY;
+      if (topView){
+        const s = tv.h / innerHeight;
+        tv.cx -= dx * s; tv.cz += dy * s; updateOrtho();
+      } else {
+        const k = .005;
+        player.yaw += dx * k;
+        player.pitch = Math.max(-1.45, Math.min(1.45, player.pitch - dy * k));
+      }
+    }
+  }, { passive:false });
+  const endLook = e => {
+    for (const t of e.changedTouches){
+      if (t.identifier === lookId){
+        if (topView && !touchMoved){
+          const now = performance.now();
+          if (now - lastTapTime < 320 && Math.hypot(t.clientX - lastTapX, t.clientY - lastTapY) < 32){
+            teleportAtClient(t.clientX, t.clientY);
+            lastTapTime = 0;
+          } else { lastTapTime = now; lastTapX = t.clientX; lastTapY = t.clientY; }
+        }
+        lookId = null;
+      }
+    }
+    if (e.touches.length < 2) pinchDist = 0;
+  };
+  renderer.domElement.addEventListener('touchend', endLook);
+  renderer.domElement.addEventListener('touchcancel', endLook);
+}
+
+$('hint').addEventListener('click', e => {
+  e.stopPropagation();
+  if (!topView){ const d = nearestDoor(); if (d) d.isOpen = !d.isOpen; }
+});
+$('hint').addEventListener('touchstart', e => e.stopPropagation());
+
 addEventListener('keydown', e => {
   keys[e.code] = true;
   if (e.code === 'KeyT') setView(!topView);
   if (e.code === 'KeyE' && !topView){ const d = nearestDoor(); if (d) d.isOpen = !d.isOpen; }
 });
 addEventListener('keyup', e => keys[e.code] = false);
-addEventListener('blur', () => { for (const k in keys) keys[k] = false; });
+addEventListener('blur', () => { for (const k in keys) keys[k] = false; joyF = 0; joyS = 0; });
 addEventListener('resize', () => {
   renderer.setSize(innerWidth, innerHeight); cam.aspect = innerWidth/innerHeight; cam.updateProjectionMatrix(); updateOrtho();
 });
@@ -1149,13 +1269,17 @@ function tick(){
     const step = 2.6*dt; d.cur += Math.abs(diff) < step ? diff : Math.sign(diff)*step; d.g.rotation.y = d.cur;
   }
   const extra = doorBoxes();
-  // movimento
-  const f = (keys.KeyW||keys.ArrowUp?1:0) - (keys.KeyS||keys.ArrowDown?1:0);
-  const s = (keys.KeyD||keys.ArrowRight?1:0) - (keys.KeyA||keys.ArrowLeft?1:0);
+  // movimento (teclado + joystick)
+  const kf = (keys.KeyW||keys.ArrowUp?1:0) - (keys.KeyS||keys.ArrowDown?1:0);
+  const ks = (keys.KeyD||keys.ArrowRight?1:0) - (keys.KeyA||keys.ArrowLeft?1:0);
+  const f = kf || joyF, s = ks || joyS;
+  const moving = Math.hypot(f, s) > .08;
   if (topView){
-    if (f || s){ const sp = tv.h*.6*dt; tv.cz += f*sp; tv.cx += s*sp; updateOrtho(); }
-  } else if (f || s){
-    const sp = (keys.ShiftLeft||keys.ShiftRight ? 3.0 : 1.45)*dt;
+    if (moving){ const sp = tv.h*.6*dt; tv.cz += f*sp; tv.cx += s*sp; updateOrtho(); }
+  } else if (moving){
+    const mag = Math.min(1, Math.hypot(f, s));
+    const baseSp = (keys.ShiftLeft||keys.ShiftRight ? 3.0 : (isTouch ? 1.85 : 1.45));
+    const sp = baseSp * mag * dt;
     const fx = -Math.sin(player.yaw), fz = -Math.cos(player.yaw), rx = -Math.cos(player.yaw), rz = Math.sin(player.yaw);
     let mx = (fx*f + rx*s), mz = (fz*f + rz*s); const n = Math.hypot(mx,mz); mx = mx/n*sp; mz = mz/n*sp;
     const stuck = blocked(player.x, player.z, extra);
@@ -1164,7 +1288,7 @@ function tick(){
   }
   const targetEye = floorAt(player.x, player.z) + 1.62;
   player.eye += (targetEye - player.eye)*Math.min(1, dt*10);
-  const bob = (!topView && (f||s)) ? Math.sin(performance.now()*.011)*.012 : 0;
+  const bob = (!topView && moving) ? Math.sin(performance.now()*.011)*.012 : 0;
   cam.position.set(-player.x, player.eye + bob, player.z);
   cam.rotation.set(player.pitch, -player.yaw, 0);
   markerG.position.set(player.x, 3.3, player.z); markerG.rotation.y = player.yaw;
@@ -1174,7 +1298,10 @@ function tick(){
   if (key !== lastRoom){ lastRoom = key; $('roomName').textContent = r ? r.name : (player.z < 0 ? 'Calçada' : 'Lote'); $('roomDim').textContent = r ? r.dim : ''; }
   const nd = (!topView) ? nearestDoor() : null;
   const hint = $('hint');
-  if (nd){ hint.style.display = 'block'; hint.textContent = `E — ${nd.isOpen ? 'fechar' : 'abrir'} ${nd.name}`; } else hint.style.display = 'none';
+  if (nd){
+    hint.style.display = 'block';
+    hint.textContent = isTouch ? `Toque para ${nd.isOpen ? 'fechar' : 'abrir'} ${nd.name}` : `E — ${nd.isOpen ? 'fechar' : 'abrir'} ${nd.name}`;
+  } else hint.style.display = 'none';
   renderViews();
   requestAnimationFrame(tick);
 }
@@ -1199,7 +1326,8 @@ $('goMureta').addEventListener('click', e => { e.stopPropagation();
   Object.assign(player, { x:3.15, z:21.85, yaw:.33, pitch:-.30 }); if (topView) setView(false); });
 $('finToggle').addEventListener('click', e => { e.stopPropagation(); $('finish').classList.toggle('collapsed'); });
 $('finish').addEventListener('mousedown', e => e.stopPropagation());
+$('finish').addEventListener('touchstart', e => e.stopPropagation());
 buildFinishPanel();
-updateOrtho(); renderHelp();
+updateOrtho(); renderHelp(); updateTouchUI();
 $('loading').remove();
 tick();

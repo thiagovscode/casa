@@ -1,7 +1,7 @@
 ﻿:root { --ink:#f4efe6; --panel:rgba(22,24,27,.72); --accent:#e0a458; }
 * { box-sizing:border-box; }
-html,body { margin:0; height:100%; overflow:hidden; background:#cfdbe6; font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color:var(--ink); }
-canvas { display:block; }
+html,body { margin:0; height:100%; overflow:hidden; background:#cfdbe6; font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color:var(--ink); touch-action:none; overscroll-behavior:none; -webkit-user-select:none; user-select:none; }
+canvas { display:block; touch-action:none; }
 #hud { position:fixed; left:16px; top:16px; padding:10px 14px; background:var(--panel); border-radius:10px; backdrop-filter:blur(6px); pointer-events:none; }
 #hud .t { font-size:12px; letter-spacing:.08em; text-transform:uppercase; opacity:.7; }
 #hud .r { font-size:20px; font-weight:600; margin-top:2px; }
@@ -10,7 +10,8 @@ canvas { display:block; }
 #help b { display:inline-block; min-width:18px; padding:0 5px; margin-right:3px; border:1px solid rgba(255,255,255,.35); border-radius:4px; font-weight:600; text-align:center; font-size:11px; }
 #viewBtn { position:fixed; right:16px; top:16px; z-index:20; padding:10px 16px; border:0; border-radius:10px; background:var(--accent); color:#1b1b1b; font-weight:700; font-size:14px; cursor:pointer; box-shadow:0 4px 18px rgba(0,0,0,.25); }
 #viewBtn:hover { filter:brightness(1.07); }
-#hint { position:fixed; left:50%; top:58%; transform:translateX(-50%); padding:6px 12px; background:var(--panel); border-radius:8px; font-size:13px; display:none; pointer-events:none; }
+#hint { position:fixed; left:50%; top:58%; transform:translateX(-50%); padding:8px 14px; background:var(--panel); border-radius:10px; font-size:13.5px; display:none; pointer-events:auto; cursor:pointer; z-index:18; backdrop-filter:blur(6px); border:1px solid rgba(255,255,255,.18); }
+#hint:active { transform:translateX(-50%) scale(.96); }
 #cross { position:fixed; left:50%; top:50%; width:6px; height:6px; margin:-3px 0 0 -3px; border-radius:50%; background:rgba(255,255,255,.85); box-shadow:0 0 0 1px rgba(0,0,0,.35); pointer-events:none; }
 #overlay { position:fixed; inset:0; z-index:10; display:flex; align-items:center; justify-content:center; background:rgba(18,20,24,.45); }
 #overlay .card { width:min(460px,90vw); padding:26px 28px; background:rgba(22,24,27,.88); border-radius:14px; box-shadow:0 10px 40px rgba(0,0,0,.35); }
@@ -37,3 +38,20 @@ canvas { display:block; }
 #finish button { padding:8px 10px; border:0; border-radius:8px; font-weight:700; font-size:13px; cursor:pointer; background:#3a3d42; color:#f4efe6; }
 #finish button:disabled { opacity:.45; cursor:default; }
 .hidden { display:none !important; }
+
+#joyZone { position:fixed; left:22px; bottom:24px; z-index:22; width:124px; height:124px; display:flex; align-items:center; justify-content:center; touch-action:none; }
+#joyBase { position:relative; width:112px; height:112px; border-radius:50%; background:rgba(22,24,27,.45); border:2px solid rgba(255,255,255,.28); backdrop-filter:blur(4px); }
+#joyStick { position:absolute; left:50%; top:50%; width:46px; height:46px; margin:-23px 0 0 -23px; border-radius:50%; background:rgba(224,164,88,.88); box-shadow:0 3px 12px rgba(0,0,0,.35); pointer-events:none; }
+
+@media (max-width: 640px) {
+  #hud { left:10px; top:10px; padding:8px 11px; max-width:54vw; }
+  #hud .t { font-size:10px; }
+  #hud .r { font-size:16px; }
+  #hud .d { font-size:11px; }
+  #viewBtn { right:10px; top:10px; padding:9px 12px; font-size:13px; }
+  #finish { right:10px; top:56px; width:210px; }
+  #help { left:auto; right:10px; bottom:12px; max-width:calc(100vw - 166px); font-size:11px; line-height:1.45; }
+  #overlay .card { padding:20px; }
+  #overlay h1 { font-size:19px; }
+  #overlay p { font-size:13px; }
+}
